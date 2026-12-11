@@ -1,0 +1,37 @@
+name: Public Chromium Occurrence Witness Qualification
+
+on:
+  push:
+    branches:
+      - research/public-occurrence-witness-20261211
+
+permissions:
+  contents: read
+
+jobs:
+  occurrence-witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned public browser tooling
+        run: |
+          python3 -m venv "$RUNNER_TEMP/occurrence-venv"
+          "$RUNNER_TEMP/occurrence-venv/bin/python" -m pip install --disable-pip-version-check playwright==1.62.0
+          "$RUNNER_TEMP/occurrence-venv/bin/python" -m playwright install --with-deps chromium
+      - name: Observe click, revision and settlement in three offline repetitions
+        run: |
+          set -euo pipefail
+          python="$RUNNER_TEMP/occurrence-venv/bin/python"
+          "$python" --version
+          uname -smr
+          nproc
+          free -m
+          df -Pk "$RUNNER_TEMP"
+          sha256sum experiments/occurrence-witness/occurrence_witness.py
+          for rep in 1 2 3; do
+            echo "Repetition $rep"
+            "$python" experiments/occurrence-witness/occurrence_witness.py | tee -a "$GITHUB_STEP_SUMMARY"
+          done
