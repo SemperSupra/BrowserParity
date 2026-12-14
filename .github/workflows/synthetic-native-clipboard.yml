@@ -1,0 +1,46 @@
+name: Public-only synthetic native clipboard contract
+on:
+  push:
+    branches:
+      - rdte/native-clipboard-synthetic-20261214
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  clipboard-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox]
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+    steps:
+      - name: Checkout sanitized public branch
+        uses: actions/checkout@v4
+      - name: Use Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Record hosted runtime resources
+        run: |
+          echo "runner=$RUNNER_OS arch=$RUNNER_ARCH SHA=$GITHUB_SHA"
+          node --version
+          uname -a
+          free -h
+          df -h .
+      - name: Install pinned browser test runtime
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps ${{ matrix.engine }}
+      - name: Probe native clipboard, keyboard, locale, explicit denial
+        run: node tests/synthetic_clipboard_probe.mjs ${{ matrix.engine }}
+      - name: Preserve screenshots and machine-readable proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-clipboard-${{ matrix.engine }}
+          path: artifacts/${{ matrix.engine }}/
+          if-no-files-found: warn
+          retention-days: 7
