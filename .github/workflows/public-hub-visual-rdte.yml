@@ -38,7 +38,7 @@ jobs:
             const browser = await ({chromium, firefox}[process.env.BROWSER]).launch();
             const results = [];
             try {
-              for (const [width,height] of [[1440,900],[390,844]]) {
+              for (const [width,height] of [[1440,900],[768,1024],[390,844],[320,800]]) {
                 const page = await browser.newPage({viewport:{width,height}, serviceWorkers:'block'});
                 await page.route('**/*', route => {
                   const u = new URL(route.request().url());
@@ -48,17 +48,29 @@ jobs:
                 page.on('pageerror', e => errors.push(String(e)));
                 const response = await page.goto('http://127.0.0.1:8765/index.html', {waitUntil:'load'});
                 await page.screenshot({path:'evidence/'+width+'.png',fullPage:true,animations:'disabled'});
+                const keyboard = [];
+                for (let i=0;i<8;i++) {
+                  await page.keyboard.press('Tab');
+                  keyboard.push(await page.evaluate(() => ({
+                    tag:document.activeElement.tagName,
+                    text:document.activeElement.textContent.trim().slice(0,100),
+                    visible:!!document.activeElement.getClientRects().length
+                  })));
+                }
+                await page.screenshot({path:'evidence/'+width+'-keyboard.png',animations:'disabled'});
                 const metrics = await page.evaluate(() => ({
                   title: document.title, headings: [...document.querySelectorAll('h1,h2')].map(e=>e.innerText),
                   viewport: innerWidth, documentWidth: document.documentElement.scrollWidth,
                   links: document.querySelectorAll('a[href]').length,
-                  lang: document.documentElement.lang
+                  lang: document.documentElement.lang,
+                  unnamedButtons: [...document.querySelectorAll('button')].filter(e=>!e.getAttribute('aria-label') && !/[a-zA-Z0-9]/.test(e.innerText)).length,
+                  overflowElements: [...document.querySelectorAll('.card,.code-box,.code-box span,.btn-group,table')].filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>({tag:e.tagName,cls:e.className,client:e.clientWidth,scroll:e.scrollWidth}))
                 }));
-                results.push({width,height,status:response.status(),errors,...metrics});
+                results.push({width,height,status:response.status(),errors,keyboard,...metrics});
                 fs.writeFileSync('evidence/report.json', JSON.stringify({source:process.env.GITHUB_SHA,browser:process.env.BROWSER,version:browser.version(),results},null,2));
                 await page.close();
               }
-              if(results.some(r=>r.status!==200 || !r.title || r.errors.length || r.documentWidth > r.viewport)) process.exitCode=1;
+              if(results.some(r=>r.status!==200 || !r.title || r.errors.length || r.documentWidth > r.viewport || r.overflowElements.length || r.unnamedButtons || r.keyboard.some(k=>!k.visible))) process.exitCode=1;
             } finally { await browser.close(); }
           })().catch(e=>{console.error(e);process.exitCode=1});
           JS
