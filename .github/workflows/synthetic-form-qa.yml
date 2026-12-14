@@ -1,0 +1,141 @@
+name: Synthetic form and Unicode qualification
+on:
+  push:
+    branches: [rdte/synthetic-form-unicode-20261214]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned browser tooling
+        run: |
+          npm install --prefix /tmp/form-qa --no-audit --no-fund playwright@1.58.2
+          /tmp/form-qa/node_modules/.bin/playwright install --with-deps ${{ matrix.browser }}
+      - name: Exercise standalone local form
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          mkdir -p evidence
+          cat > evidence/fixture.html <<'HTML'
+          <!doctype html>
+          <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Sample record editor</title>
+          <style>
+          *{box-sizing:border-box} body{margin:0;padding:24px;color:#17233b;background:#eef2f6;font:16px/1.6 system-ui,sans-serif}
+          main{max-width:760px;margin:auto;background:white;border:1px solid #d5deeb;border-radius:16px;padding:clamp(16px,5vw,36px)}
+          h1{font-size:clamp(22px,5vw,32px);line-height:1.3;margin:10px 0 24px} label{display:block;font-weight:600;margin:12px 0 4px}
+          input,textarea,select,button{font:inherit;max-width:100%;border:1px solid #8494aa;border-radius:8px;padding:10px}
+          input,textarea{width:100%} textarea{min-height:110px;resize:vertical}
+          button{background:#234d84;color:white;margin-top:16px;border:0;cursor:pointer}
+          :focus-visible{outline:3px solid #145ab4;outline-offset:3px} pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef2f6;padding:12px;border-radius:8px}
+          </style>
+          <main>
+          <label for="locale" id="localeLabel">Language</label><select id="locale"><option value="en">English</option><option value="de">Deutsch</option><option value="th">ไทย</option></select>
+          <h1 id="heading">Sample record editor</h1>
+          <form id="form"><label for="title" id="titleLabel">Title</label><input id="title" name="title" required>
+          <label for="notes" id="notesLabel">Notes</label><textarea id="notes" name="notes"></textarea>
+          <button id="save" type="submit">Save sample</button></form>
+          <p role="status" id="status"></p><h2 id="receiptLabel">Saved data</h2><pre id="receipt"></pre>
+          </main>
+          <script>
+          const labels={en:["Language","Sample record editor","Title","Notes","Save sample","Saved data","Sample saved"],de:["Sprache","Beispieldatensatz bearbeiten","Titel","Notizen","Beispiel speichern","Gespeicherte Daten","Beispiel gespeichert"],th:["ภาษา","แก้ไขข้อมูลตัวอย่าง","ชื่อเรื่อง","หมายเหตุ","บันทึกตัวอย่าง","ข้อมูลที่บันทึก","บันทึกตัวอย่างแล้ว"]};
+          const ids=["localeLabel","heading","titleLabel","notesLabel","save","receiptLabel"];
+          const select=document.querySelector("#locale");
+          select.addEventListener("change",()=>{document.documentElement.lang=select.value;ids.forEach((id,i)=>document.getElementById(id).textContent=labels[select.value][i]);document.getElementById("status").textContent=""});
+          document.getElementById("form").addEventListener("submit",e=>{e.preventDefault();document.getElementById("receipt").textContent=JSON.stringify(Object.fromEntries(new FormData(e.target)),null,2);document.getElementById("status").textContent=labels[select.value][6]});
+          </script></html>
+          HTML
+          python3 -m http.server 8765 --bind 127.0.0.1 > /tmp/form-server.log 2>&1 &
+          cat > /tmp/form-qa/run.cjs <<'JS'
+          const {chromium,firefox}=require('playwright');
+          const fs=require('node:fs');
+          const assert=require('node:assert/strict');
+          const labels={en:['Title','Notes','Save sample'],de:['Titel','Notizen','Beispiel speichern'],th:['ชื่อเรื่อง','หมายเหตุ','บันทึกตัวอย่าง']};
+          const expected={title:'Sample 17',notes:'café / ทดสอบ\nline two'};
+          (async()=>{
+            const browser=await ({chromium,firefox}[process.env.BROWSER]).launch();
+            const cases=[];
+            try{
+              for(const [width,height] of [[1200,900],[390,844]]){
+                for(const [locale,names] of Object.entries(labels)){
+                  const page=await browser.newPage({viewport:{width,height},serviceWorkers:'block'});
+                  await page.route('**/*',route=>new URL(route.request().url()).origin==='http://127.0.0.1:8765'?route.continue():route.abort());
+                  const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+                  try{
+                    const response=await page.goto('http://127.0.0.1:8765/evidence/fixture.html');
+                    await page.locator('#locale').selectOption(locale);
+                    const title=page.getByRole('textbox',{name:names[0],exact:true});
+                    const notes=page.getByRole('textbox',{name:names[1],exact:true});
+                    await title.fill(expected.title);
+                    await notes.fill(expected.notes);
+                    await notes.focus();await page.keyboard.press('Tab');
+                    const focused=await page.evaluate(()=>document.activeElement.id);
+                    await page.keyboard.press('Enter');
+                    const observed=JSON.parse(await page.locator('#receipt').innerText());
+                    const dom=await page.evaluate(()=>({lang:document.documentElement.lang,viewport:innerWidth,documentWidth:document.documentElement.scrollWidth}));
+                    await page.screenshot({path:'evidence/'+locale+'-'+width+'.png',fullPage:true});
+                    fs.writeFileSync('evidence/'+locale+'-'+width+'-aria.txt',await page.locator('body').ariaSnapshot());
+                    const newline=await page.evaluate(()=>{const input=document.createElement('input');const area=document.createElement('textarea');input.value='a\nb';area.value='a\r\nb';return{singleLine:input.value,multiLine:area.value}});
+                    const checks={http:response.status()===200,lang:dom.lang===locale,keyboard:focused==='save',role:await page.getByRole('button',{name:names[2],exact:true}).count()===1,data:JSON.stringify(observed)===JSON.stringify(expected),status:!!(await page.getByRole('status').innerText()),layout:dom.documentWidth<=dom.viewport,errors:errors.length===0,singleLine:newline.singleLine==='ab',multiLine:newline.multiLine==='a\nb'};
+                    cases.push({locale,width,height,checks,observed,newline,dom,errors});
+                  }catch(error){cases.push({locale,width,height,error:String(error)});}finally{await page.close();}
+                }
+              }
+              fs.writeFileSync('evidence/report.json',JSON.stringify({source:process.env.GITHUB_SHA,browser:process.env.BROWSER,version:browser.version(),cases},null,2));
+              assert.equal(cases.filter(c=>c.checks&&Object.values(c.checks).every(Boolean)).length,6);
+            }finally{await browser.close();}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+          node /tmp/form-qa/run.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-form-${{ matrix.browser }}
+          path: evidence/
+          retention-days: 7
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare ordinary string round trips
+        run: |
+          mkdir -p evidence
+          cat > /tmp/roundtrip.py <<'PY'
+          import json,hashlib,sys
+          values=['café','cafe\u0301','a\nb','a\r\nb','ทดสอบ']
+          result=[{'value':v,'utf8':v.encode().hex(),'sha256':hashlib.sha256(v.encode()).hexdigest(),'roundtrip':json.loads(json.dumps(v,ensure_ascii=False))==v} for v in values]
+          assert all(x['roundtrip'] for x in result)
+          assert len({x['sha256'] for x in result})==len(values)
+          print(json.dumps(result,ensure_ascii=False))
+          PY
+          cat > /tmp/roundtrip.cjs <<'JS'
+          const crypto=require('node:crypto');
+          const values=['café','cafe\u0301','a\nb','a\r\nb','ทดสอบ'];
+          const result=values.map(value=>({value,utf8:Buffer.from(value,'utf8').toString('hex'),sha256:crypto.createHash('sha256').update(value,'utf8').digest('hex'),roundtrip:JSON.parse(JSON.stringify(value))===value}));
+          if(!result.every(x=>x.roundtrip)||new Set(result.map(x=>x.sha256)).size!==values.length)process.exit(1);
+          console.log(JSON.stringify(result));
+          JS
+          python3 /tmp/roundtrip.py > evidence/python.json
+          node /tmp/roundtrip.cjs > evidence/node.json
+          python3 -c 'import json; assert json.load(open("evidence/python.json"))==json.load(open("evidence/node.json"))'
+          printf '%s\n' "$GITHUB_SHA" > evidence/source.txt
+          python3 --version > evidence/runtime.txt
+          node --version >> evidence/runtime.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unicode-roundtrip
+          path: evidence/
+          retention-days: 7
