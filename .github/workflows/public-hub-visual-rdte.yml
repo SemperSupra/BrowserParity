@@ -22,7 +22,7 @@ jobs:
           node-version: '22'
       - name: Install browser test tooling
         run: |
-          npm install --prefix /tmp/hub-qa --no-audit --no-fund playwright@1.58.2
+          npm install --prefix /tmp/hub-qa --no-audit --no-fund playwright@1.58.2 axe-core@4.10.3
           /tmp/hub-qa/node_modules/.bin/playwright install --with-deps ${{ matrix.browser }}
       - name: Capture public static hub
         env:
@@ -34,10 +34,21 @@ jobs:
           cat > /tmp/hub-qa/run.cjs <<'JS'
           const { chromium, firefox } = require('playwright');
           const fs = require('node:fs');
+          const axePath = require.resolve('axe-core/axe.min.js');
           (async () => {
             const browser = await ({chromium, firefox}[process.env.BROWSER]).launch();
             const results = [];
             try {
+              const calibration = await browser.newPage();
+              await calibration.setContent('<!doctype html><html lang="en"><title>Control</title><button></button><button>Named control</button></html>');
+              await calibration.addScriptTag({path:axePath});
+              const sample = await calibration.evaluate(async()=> {
+                const r=await axe.run({runOnly:{type:'rule',values:['button-name']}});
+                return {violations:r.violations.map(v=>({id:v.id,count:v.nodes.length})),passes:r.passes.map(v=>v.id)};
+              });
+              fs.writeFileSync('evidence/axe-calibration.json',JSON.stringify(sample,null,2));
+              await calibration.close();
+              if(!sample.violations.some(v=>v.id==='button-name'&&v.count===1))throw Error('button-name negative calibration failed');
               for (const [width,height] of [[1440,900],[768,1024],[390,844],[320,800]]) {
                 const page = await browser.newPage({viewport:{width,height}, serviceWorkers:'block'});
                 await page.route('**/*', route => {
@@ -48,6 +59,22 @@ jobs:
                 page.on('pageerror', e => errors.push(String(e)));
                 const response = await page.goto('http://127.0.0.1:8765/index.html', {waitUntil:'load'});
                 await page.screenshot({path:'evidence/'+width+'.png',fullPage:true,animations:'disabled'});
+                const contexts = [];
+                const cards = page.locator('.grid-3 .card');
+                for(let i=0;i<await cards.count();i++){
+                  const card=cards.nth(i);
+                  const heading=await card.getByRole('heading',{level:3}).innerText();
+                  const copy=card.getByRole('button',{name:/copy/i});
+                  const install=card.getByRole('link',{name:/install/i});
+                  contexts.push({heading,copyCount:await copy.count(),installCount:await install.count(),copyName:await copy.count()===1?await copy.ariaSnapshot():null});
+                }
+                const globalCopyCount=await page.getByRole('button',{name:/^📋 Copy$/}).count();
+                await page.addScriptTag({path:axePath});
+                const audit = await page.evaluate(async()=>{
+                  const r=await axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});
+                  return {version:r.testEngine.version,passes:r.passes.map(v=>v.id),incomplete:r.incomplete.map(v=>({id:v.id,count:v.nodes.length})),violations:r.violations.map(v=>({id:v.id,impact:v.impact,help:v.help,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))}))};
+                });
+                fs.writeFileSync('evidence/'+width+'-axe.json',JSON.stringify(audit,null,2));
                 const expectedNames = ['Copy Windows setup command','Copy macOS and Linux setup command'];
                 const roleNames = [];
                 for(const name of expectedNames) {
@@ -75,11 +102,11 @@ jobs:
                   unnamedButtons: [...document.querySelectorAll('button')].filter(e=>!e.getAttribute('aria-label') && !/[a-zA-Z0-9]/.test(e.innerText)).length,
                   overflowElements: [...document.querySelectorAll('.card,.code-box,.code-box span,.btn-group,table')].filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>({tag:e.tagName,cls:e.className,client:e.clientWidth,scroll:e.scrollWidth}))
                 }));
-                results.push({width,height,status:response.status(),errors,keyboard,roleNames,...metrics});
+                results.push({width,height,status:response.status(),errors,keyboard,roleNames,contexts,globalCopyCount,axeViolations:audit.violations.map(v=>({id:v.id,impact:v.impact,count:v.nodes.length})),...metrics});
                 fs.writeFileSync('evidence/report.json', JSON.stringify({source:process.env.GITHUB_SHA,browser:process.env.BROWSER,version:browser.version(),results},null,2));
                 await page.close();
               }
-              if(results.some(r=>r.status!==200 || !r.title || r.errors.length || r.documentWidth > r.viewport || r.overflowElements.length || r.unnamedButtons || r.keyboard.some(k=>!k.visible) || r.roleNames.some(n=>n.count!==1 || !n.visible || !r.keyboard.some(k=>k.label===n.name)))) process.exitCode=1;
+              if(results.some(r=>r.status!==200 || !r.title || r.errors.length || r.documentWidth > r.viewport || r.overflowElements.length || r.unnamedButtons || r.contexts.length!==6 || r.contexts.some(c=>c.copyCount!==1||c.installCount!==1) || r.keyboard.some(k=>!k.visible) || r.roleNames.some(n=>n.count!==1 || !n.visible || !r.keyboard.some(k=>k.label===n.name)))) process.exitCode=1;
             } finally { await browser.close(); }
           })().catch(e=>{console.error(e);process.exitCode=1});
           JS
