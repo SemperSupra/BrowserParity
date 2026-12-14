@@ -105,6 +105,11 @@ jobs:
                 const paletteCss='.btn:not(.btn-secondary):not(.btn-emerald),#bp-hub-toast{background-color:#0369a1}.btn:not(.btn-secondary):not(.btn-emerald):hover{background-color:#075985}.btn.btn-emerald{background-color:#047857}.btn.btn-emerald:hover{background-color:#065f46}';
                 await page.mouse.move(0,0);
                 await page.addStyleTag({content:paletteCss});
+                await page.waitForFunction(()=> {
+                  const groups=[['.hero-banner .btn','rgb(3, 105, 161)'],['.btn-emerald','rgb(4, 120, 87)']];
+                  return groups.every(([selector,color])=>[...document.querySelectorAll(selector)].every(e=>getComputedStyle(e).backgroundColor===color));
+                },null,{timeout:5000});
+                fs.writeFileSync('evidence/'+width+'-palette-colors.json',JSON.stringify(await page.evaluate(()=>[...document.querySelectorAll('.hero-banner .btn,.btn-emerald')].map(e=>({text:e.textContent.trim(),foreground:getComputedStyle(e).color,background:getComputedStyle(e).backgroundColor}))),null,2));
                 const paletteAudit = await page.evaluate(async()=>{
                   const r=await axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});
                   return {version:r.testEngine.version,passes:r.passes.map(v=>v.id),incomplete:r.incomplete.map(v=>({id:v.id,count:v.nodes.length})),violations:r.violations.map(v=>({id:v.id,impact:v.impact,help:v.help,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))}))};
