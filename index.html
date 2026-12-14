@@ -282,6 +282,7 @@
             .header-links, .btn-group { flex-wrap: wrap; }
             th, td { padding: 6px; }
         }
+        .btn:focus-visible { outline: 3px solid #f8fafc; outline-offset: 3px; }
     </style>
 </head>
 <body>
@@ -438,7 +439,7 @@
                 <p>Installs browsers via winget and applies full configuration with 1 line:</p>
                 <div class="code-box">
                     <span>irm https://raw.githubusercontent.com/SemperSupra/BrowserParity/master/bootstrap-new-box.ps1 | iex</span>
-                    <button class="btn btn-secondary" style="padding: 4px 8px; flex: 0 0 auto;" onclick="copyText('irm https://raw.githubusercontent.com/SemperSupra/BrowserParity/master/bootstrap-new-box.ps1 | iex')">📋</button>
+                    <button aria-label="Copy Windows setup command" class="btn btn-secondary" style="padding: 4px 8px; flex: 0 0 auto;" onclick="copyText('irm https://raw.githubusercontent.com/SemperSupra/BrowserParity/master/bootstrap-new-box.ps1 | iex')">📋</button>
                 </div>
             </div>
             <div class="card">
@@ -446,7 +447,7 @@
                 <p>Provisions browsers via brew / apt / dnf and configures parity:</p>
                 <div class="code-box">
                     <span>curl -fsSL https://raw.githubusercontent.com/SemperSupra/BrowserParity/master/bootstrap-new-box.sh | bash</span>
-                    <button class="btn btn-secondary" style="padding: 4px 8px; flex: 0 0 auto;" onclick="copyText('curl -fsSL https://raw.githubusercontent.com/SemperSupra/BrowserParity/master/bootstrap-new-box.sh | bash')">📋</button>
+                    <button aria-label="Copy macOS and Linux setup command" class="btn btn-secondary" style="padding: 4px 8px; flex: 0 0 auto;" onclick="copyText('curl -fsSL https://raw.githubusercontent.com/SemperSupra/BrowserParity/master/bootstrap-new-box.sh | bash')">📋</button>
                 </div>
             </div>
         </div>
