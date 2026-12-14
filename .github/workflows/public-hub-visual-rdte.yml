@@ -48,11 +48,20 @@ jobs:
                 page.on('pageerror', e => errors.push(String(e)));
                 const response = await page.goto('http://127.0.0.1:8765/index.html', {waitUntil:'load'});
                 await page.screenshot({path:'evidence/'+width+'.png',fullPage:true,animations:'disabled'});
+                const expectedNames = ['Copy Windows setup command','Copy macOS and Linux setup command'];
+                const roleNames = [];
+                for(const name of expectedNames) {
+                  const locator = page.getByRole('button',{name,exact:true});
+                  roleNames.push({name,count:await locator.count(),visible:await locator.first().isVisible().catch(()=>false)});
+                }
+                fs.writeFileSync('evidence/'+width+'-aria.txt',await page.locator('body').ariaSnapshot());
                 const keyboard = [];
-                for (let i=0;i<8;i++) {
+                const focusableCount = await page.locator('a[href], button:not([disabled])').count();
+                for (let i=0;i<focusableCount;i++) {
                   await page.keyboard.press('Tab');
                   keyboard.push(await page.evaluate(() => ({
                     tag:document.activeElement.tagName,
+                    label:document.activeElement.getAttribute('aria-label'),
                     text:document.activeElement.textContent.trim().slice(0,100),
                     visible:!!document.activeElement.getClientRects().length
                   })));
@@ -66,11 +75,11 @@ jobs:
                   unnamedButtons: [...document.querySelectorAll('button')].filter(e=>!e.getAttribute('aria-label') && !/[a-zA-Z0-9]/.test(e.innerText)).length,
                   overflowElements: [...document.querySelectorAll('.card,.code-box,.code-box span,.btn-group,table')].filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>({tag:e.tagName,cls:e.className,client:e.clientWidth,scroll:e.scrollWidth}))
                 }));
-                results.push({width,height,status:response.status(),errors,keyboard,...metrics});
+                results.push({width,height,status:response.status(),errors,keyboard,roleNames,...metrics});
                 fs.writeFileSync('evidence/report.json', JSON.stringify({source:process.env.GITHUB_SHA,browser:process.env.BROWSER,version:browser.version(),results},null,2));
                 await page.close();
               }
-              if(results.some(r=>r.status!==200 || !r.title || r.errors.length || r.documentWidth > r.viewport || r.overflowElements.length || r.unnamedButtons || r.keyboard.some(k=>!k.visible))) process.exitCode=1;
+              if(results.some(r=>r.status!==200 || !r.title || r.errors.length || r.documentWidth > r.viewport || r.overflowElements.length || r.unnamedButtons || r.keyboard.some(k=>!k.visible) || r.roleNames.some(n=>n.count!==1 || !n.visible || !r.keyboard.some(k=>k.label===n.name)))) process.exitCode=1;
             } finally { await browser.close(); }
           })().catch(e=>{console.error(e);process.exitCode=1});
           JS
