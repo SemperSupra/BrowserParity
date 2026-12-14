@@ -14,13 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         engine: [chromium, firefox]
-    env:
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
     steps:
       - name: Checkout sanitized public branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Use Node 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
       - name: Record hosted runtime resources
@@ -38,7 +36,7 @@ jobs:
         run: node tests/synthetic_clipboard_probe.mjs ${{ matrix.engine }}
       - name: Preserve screenshots and machine-readable proof
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: synthetic-clipboard-${{ matrix.engine }}
           path: artifacts/${{ matrix.engine }}/
