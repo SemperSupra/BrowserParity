@@ -269,6 +269,19 @@
             opacity: 1;
             transform: translateY(0);
         }
+        /* Keep narrow viewports and long commands within their containers. */
+        .grid-3 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+        .grid-2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+        .card, .code-box, .code-box span { min-width: 0; }
+        .code-box { gap: 8px; }
+        .code-box span { overflow-wrap: anywhere; }
+        table { table-layout: fixed; overflow-wrap: anywhere; }
+        @media (max-width: 480px) {
+            body { padding: 20px 12px; }
+            .card, .hero-banner { padding: 16px; }
+            .header-links, .btn-group { flex-wrap: wrap; }
+            th, td { padding: 6px; }
+        }
     </style>
 </head>
 <body>
