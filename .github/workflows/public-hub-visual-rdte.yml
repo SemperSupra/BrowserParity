@@ -58,7 +58,7 @@ jobs:
                 fs.writeFileSync('evidence/report.json', JSON.stringify({source:process.env.GITHUB_SHA,browser:process.env.BROWSER,version:browser.version(),results},null,2));
                 await page.close();
               }
-              if(results.some(r=>r.status!==200 || !r.title || r.errors.length)) process.exitCode=1;
+              if(results.some(r=>r.status!==200 || !r.title || r.errors.length || r.documentWidth > r.viewport)) process.exitCode=1;
             } finally { await browser.close(); }
           })().catch(e=>{console.error(e);process.exitCode=1});
           JS
