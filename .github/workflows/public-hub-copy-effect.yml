@@ -1,0 +1,53 @@
+name: Public QA native Copy and rejected-fallback discriminator
+on:
+  push:
+    branches:
+      - rdte/public-hub-copy-effect-20261214
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact-hub-copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox]
+    steps:
+      - name: Checkout test harness, public branch only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: harness
+      - name: Checkout exact tested public QA donor, no private source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SemperSupra/BrowserParity
+          ref: 6072b9bcaa3d24797cf23b28bb2b3577bb74faed
+          path: donor
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Check exact static donor identity and runtime
+        run: |
+          sha256sum donor/index.html
+          node --version
+          free -h
+          df -h .
+      - name: Install pinned native browser
+        working-directory: harness
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps ${{ matrix.engine }}
+      - name: Test six actual hub Copy actions and native denied fallback
+        working-directory: harness
+        run: node tests/public_hub_copy_probe.mjs ${{ matrix.engine }}
+      - name: Preserve reports and true screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exact-public-hub-copy-${{ matrix.engine }}
+          path: harness/artifacts/${{ matrix.engine }}/
+          if-no-files-found: warn
+          retention-days: 7
