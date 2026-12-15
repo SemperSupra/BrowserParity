@@ -30,6 +30,6 @@ jobs:
           fi
       - name: Compare offline button observations
         run: |
-          sha256sum experiments/button-observation/probe.py
-          "$RUNNER_TEMP/env/bin/python" experiments/button-observation/probe.py ${{ matrix.engine }}
+          sha256sum experiments/button-observation/deferred.py
+          "$RUNNER_TEMP/env/bin/python" experiments/button-observation/deferred.py ${{ matrix.engine }}
           sha256sum report.json
