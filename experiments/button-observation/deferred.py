@@ -15,8 +15,8 @@ const button = document.querySelector('button');
 const output = document.querySelector('output');
 button.addEventListener('click', () => {
   const snapshot = stopped;
-  pending = async stale => {
-    if (consumed || (stale ? snapshot : stopped)) return;
+  pending = async mode => {
+    if ((consumed && mode !== 'unguarded') || (mode === 'stale' ? snapshot : stopped)) return;
     consumed = true;
     await window.recordEffect();
     output.value = String(Number(output.value) + 1);
@@ -62,11 +62,11 @@ def trial(browser, route, order, traced):
             page.evaluate('stopWork()')
             check(page.evaluate('stopped'), 'stop was not applied')
         def flush():
-            page.evaluate('flag => flushWork(flag)', order == 'stale')
+            page.evaluate('mode => flushWork(mode)', order)
         sample()
         click()
         sample()
-        if order != 'commit-first':
+        if order in ('stop-first', 'stale'):
             stop()
         flush()
         sample()
@@ -75,13 +75,16 @@ def trial(browser, route, order, traced):
         click()
         flush()
         sample()
+        if order in ('early-replay', 'unguarded'):
+            stop()
         marks = page.evaluate("performance.getEntriesByType('mark').map(m => m.name)")
         check(marks == ([route, route] if traced else []), 'unexpected delivery trace')
         expected = int(order != 'stop-first')
-        check(samples == [0, 0, expected, expected], 'unexpected commit sequence')
+        expected_final = expected + int(order == 'unguarded')
+        check(samples == [0, 0, expected, expected_final], 'unexpected commit sequence')
     finally:
         ctx.close()
-    check(len(effects) == expected, 'late callback at close')
+    check(len(effects) == expected_final, 'late callback at close')
     return dict(route=route, order=order, traced=traced, samples=samples,
                 delivered=marks, after_close=len(effects))
 
@@ -97,20 +100,20 @@ def main(engine):
                     build = browser.version
                 check(browser.version == build, 'engine changed')
                 for route in ('driver', 'script'):
-                    for order in ('stop-first', 'commit-first', 'stale'):
+                    for order in ('stop-first', 'commit-first', 'stale', 'early-replay', 'unguarded'):
                         row = trial(browser, route, order, traced)
                         rows.append(row)
                         print('CASE', json.dumps(row), flush=True)
             finally:
                 browser.close()
             check(not browser.is_connected(), 'connection still open')
-    for a, b in zip(rows[:6], rows[6:], strict=True):
+    for a, b in zip(rows[:10], rows[10:], strict=True):
         check(all(a[k] == b[k] for k in ('route','order','samples','after_close')),
               'trace changed behavior')
     report = dict(engine=engine, build=build, playwright=version('playwright'),
                   fixture=hashlib.sha256(PAGE.encode()).hexdigest(), rows=rows)
     Path('report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
-    print('PASS', engine, build, report['playwright'], report['fixture'], '6 matched pairs')
+    print('PASS', engine, build, report['playwright'], report['fixture'], '10 matched pairs')
 
 if __name__ == '__main__':
     main(sys.argv[1])
