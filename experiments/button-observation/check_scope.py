@@ -1,6 +1,6 @@
 """Exercise the bridge and orphan adoption without a browser."""
 import os
-from tree_trial import run_isolated
+from tree_trial import run_isolated, validate_scope
 from effect_lab import check
 
 class Journal:
@@ -28,7 +28,15 @@ def stub(engine, item, url, samples, reply):
 def main():
     server = Journal()
     result = run_isolated('fixture', (), None, server, stub)
-    check(server.index == 4 and result == ('fixture', {'events': [1, 2, 3, 4]}, [7]), 'lost child status')
+    check(server.index == 4 and result[:2] == ('fixture', {'events': [1, 2, 3, 4]}), 'lost observation')
+    check(result[2] == dict(adopted_exit_codes=[7], worker_exit=0, supervisor_exit=0,
+                            empty_wait_set=True), 'lost child status')
+    try:
+        validate_scope(result[2])
+    except AssertionError as error:
+        check(str(error) == 'unsuccessful or invalid observed exit', 'wrong status refusal')
+    else:
+        raise AssertionError('adopted exit 7 counted as clean')
     try:
         run_isolated('fixture', ('drift',), None, Journal(), stub)
     except AssertionError as error:

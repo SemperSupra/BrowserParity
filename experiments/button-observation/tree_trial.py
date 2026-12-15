@@ -6,11 +6,26 @@ import multiprocessing as mp
 import os
 from pathlib import Path
 import sys
+import time
 import uuid
 
 import browser_exit
 from child_scope import arm, drain, require_empty
 from effect_lab import PAGE, check, exercise, trial
+
+WORKER_BUDGET = 40
+JOIN_BUDGET = 8
+DRAIN_BUDGET = 8
+CLEANUP_BUDGET = 3
+SCOPE_BUDGET = WORKER_BUDGET + JOIN_BUDGET + DRAIN_BUDGET + CLEANUP_BUDGET + 6
+
+def validate_scope(record):
+    check(record.get('empty_wait_set') is True, 'empty wait set not established')
+    statuses = record.get('adopted_exit_codes')
+    check(isinstance(statuses, list), 'missing adopted statuses')
+    values = [record.get('worker_exit'), record.get('supervisor_exit'), *statuses]
+    check(all(type(code) is int and code == 0 for code in values),
+          'unsuccessful or invalid observed exit')
 
 def browser_work(engine, item, url, samples, reply):
     initial = browser_exit.stable_children(os.getpid())
@@ -32,7 +47,7 @@ def bounded_join(child, seconds):
     child.join(seconds)
     if child.is_alive():
         child.kill()
-        child.join(3)
+        child.join(CLEANUP_BUDGET)
         raise TimeoutError('trial child did not exit')
     check(child.exitcode == 0, 'trial child did not exit normally')
 
@@ -48,17 +63,18 @@ def supervise(engine, item, url, samples, reply, worker):
     samples.close()
     try:
         # Only the small fixed-schema trial result travels through this pipe.
-        check(read_end.poll(40), 'missing worker observation')
+        check(read_end.poll(WORKER_BUDGET), 'missing worker observation')
         build, observation = read_end.recv()
-        bounded_join(child, 8)
+        bounded_join(child, JOIN_BUDGET)
         # No concurrent waiter. Only now collect orphaned descendants.
-        statuses = drain(8)
+        statuses = drain(DRAIN_BUDGET)
         require_empty()
-        reply.send((build, observation, sorted(statuses)))
+        reply.send((build, observation, dict(adopted_exit_codes=sorted(statuses),
+                                              worker_exit=child.exitcode, empty_wait_set=True)))
     finally:
         if child.is_alive():
             child.kill()
-            child.join(3)
+            child.join(CLEANUP_BUDGET)
         read_end.close()
         reply.close()
 
@@ -68,6 +84,14 @@ def run_isolated(engine, item, url, server, worker=browser_work):
     parent, remote = ctx.Pipe()
     scope = ctx.Process(target=supervise, args=(engine, item, url, remote, writer, worker))
     scope.start()
+    deadline = time.monotonic() + SCOPE_BUDGET
+
+    def remaining():
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError('supervisor deadline elapsed')
+        return seconds
+
     writer.close()
     remote.close()
     try:
@@ -75,37 +99,46 @@ def run_isolated(engine, item, url, server, worker=browser_work):
         # retains sole custody of the server pipe and the close command.
         independent = []
         for _ in range(4):
-            check(parent.poll(30) and parent.recv() == 'sample', 'missing sample request')
+            check(parent.poll(remaining()) and parent.recv() == 'sample', 'missing sample request')
             server.send('sample')
-            check(server.poll(5), 'missing server sample')
+            check(server.poll(min(remaining(), 5)), 'missing server sample')
             independent.append(server.recv())
             parent.send(independent[-1])
-        check(reader.poll(30), 'missing supervisor receipt')
+        check(reader.poll(remaining()), 'missing supervisor receipt')
         result = reader.recv()
-        bounded_join(scope, 5)
+        bounded_join(scope, min(remaining(), 5))
+        result[2]['supervisor_exit'] = scope.exitcode
         check(result[1]['events'] == independent, 'worker and controller samples differ')
         return result
     finally:
-        if scope.is_alive():
-            scope.kill()
-            scope.join(3)
         reader.close()
         parent.close()
+        # If a pipe failed early, let the supervisor finish its own cleanup
+        # before consuming the outer deadline. Cleanup never earns a verdict.
+        if scope.is_alive():
+            scope.join(max(0, deadline - time.monotonic()))
+        if scope.is_alive():
+            scope.kill()
+            scope.join(CLEANUP_BUDGET)
 
 def run_trial(engine, item):
     record = {}
     def isolated(_browser, url, pipe, route, order, traced):
-        build, observed, statuses = run_isolated(engine, item, url, pipe)
-        record.update(build=build, adopted_exit_codes=statuses,
-                      worker_exit=0, supervisor_exit=0, empty_wait_set=True)
+        build, observed, scope = run_isolated(engine, item, url, pipe)
+        record.update(build=build, **scope)
         for key in ('root_live_before_close', 'disconnected', 'browser_exited',
                     'launcher_exited', 'child_set_restored', 'root_exit_before_drain'):
             check(observed[key] is True, 'invalid root evidence')
+            record[key] = True
         record['wrapped'] = observed['wrapped']
         return observed['samples'], observed['events'], observed['marks']
 
     def gate():
-        check(record.get('empty_wait_set') is True, 'unverified descendants')
+        try:
+            validate_scope(record)
+        except AssertionError:
+            print('REFUSED', json.dumps(record), flush=True)
+            raise
     row = trial(None, *item, before_drain=gate, exercise_fn=isolated)
     return record.pop('build'), {**row, **record}
 
