@@ -28,9 +28,9 @@ jobs:
           else
             python -m playwright install --with-deps ${{ matrix.engine }}
           fi
-      - name: Compare loopback button effects
+      - name: Observe browser exit after loopback effects
         run: |
-          sha256sum experiments/button-observation/effect_lab.py
-          "$RUNNER_TEMP/env/bin/python" -O experiments/button-observation/check_server.py
-          "$RUNNER_TEMP/env/bin/python" experiments/button-observation/effect_lab.py ${{ matrix.engine }}
+          sha256sum experiments/button-observation/{browser_exit,check_exit,effect_lab}.py
+          "$RUNNER_TEMP/env/bin/python" -O experiments/button-observation/check_exit.py
+          "$RUNNER_TEMP/env/bin/python" experiments/button-observation/browser_exit.py ${{ matrix.engine }}
           sha256sum report.json
