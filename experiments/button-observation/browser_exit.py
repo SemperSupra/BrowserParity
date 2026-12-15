@@ -69,7 +69,7 @@ def pin(stack, item, parent):
     check(identity(item[0], parent) == item and not exited(fd, 0), 'identity drift at pin')
     return fd
 
-def run_one(pw, driver, engine, item):
+def run_one(pw, driver, engine, item, *, workload=trial):
     baseline = stable_children(driver[0])
     with ExitStack() as stack:
         browser = (pw.chromium.launch(channel='chrome', chromium_sandbox=True)
@@ -98,7 +98,7 @@ def run_one(pw, driver, engine, item):
                 observations.append('root-exited')
 
             observations = []
-            row = trial(browser, *item, before_drain=retire)
+            row = workload(browser, *item, before_drain=retire)
             check(observations == ['root-exited'], 'unverified retirement')
         finally:
             if browser.is_connected():

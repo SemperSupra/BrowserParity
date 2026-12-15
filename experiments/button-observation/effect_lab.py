@@ -188,7 +188,7 @@ def exercise(browser, url, pipe, route, order, traced):
     check(not blocked, 'unexpected network destination')
     return samples, journal, marks
 
-def trial(browser, occurrence, route, order, traced, *, before_drain=None):
+def trial(browser, occurrence, route, order, traced, *, before_drain=None, exercise_fn=None):
     ctx = mp.get_context('spawn')
     pipe, child = ctx.Pipe()
     disposition = 'apply' if order == 'apply-on-close' else 'cancel'
@@ -198,7 +198,8 @@ def trial(browser, occurrence, route, order, traced, *, before_drain=None):
     try:
         port = receive(pipe)
         url = f'http://127.0.0.1:{port}/{occurrence}/'
-        samples, events, marks = exercise(browser, url, pipe, route, order, traced)
+        run = exercise if exercise_fn is None else exercise_fn
+        samples, events, marks = run(browser, url, pipe, route, order, traced)
         if before_drain is not None:
             before_drain()
             # This separate sample is taken after the callback returns but
