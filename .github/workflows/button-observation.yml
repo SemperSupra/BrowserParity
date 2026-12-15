@@ -28,8 +28,9 @@ jobs:
           else
             python -m playwright install --with-deps ${{ matrix.engine }}
           fi
-      - name: Compare offline button observations
+      - name: Compare loopback button effects
         run: |
-          sha256sum experiments/button-observation/deferred.py
-          "$RUNNER_TEMP/env/bin/python" experiments/button-observation/deferred.py ${{ matrix.engine }}
+          sha256sum experiments/button-observation/effect_lab.py
+          "$RUNNER_TEMP/env/bin/python" -O experiments/button-observation/check_server.py
+          "$RUNNER_TEMP/env/bin/python" experiments/button-observation/effect_lab.py ${{ matrix.engine }}
           sha256sum report.json
