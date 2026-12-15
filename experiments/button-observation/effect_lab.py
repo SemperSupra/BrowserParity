@@ -188,7 +188,7 @@ def exercise(browser, url, pipe, route, order, traced):
     check(not blocked, 'unexpected network destination')
     return samples, journal, marks
 
-def trial(browser, occurrence, route, order, traced):
+def trial(browser, occurrence, route, order, traced, *, before_drain=None):
     ctx = mp.get_context('spawn')
     pipe, child = ctx.Pipe()
     disposition = 'apply' if order == 'apply-on-close' else 'cancel'
@@ -199,6 +199,12 @@ def trial(browser, occurrence, route, order, traced):
         port = receive(pipe)
         url = f'http://127.0.0.1:{port}/{occurrence}/'
         samples, events, marks = exercise(browser, url, pipe, route, order, traced)
+        if before_drain is not None:
+            before_drain()
+            # This separate sample is taken after the callback returns but
+            # while the server is still holding the pending operation.
+            pipe.send('sample')
+            events.append(receive(pipe))
         pipe.send('close')
         events.append(receive(pipe))
         worker.join(8)
@@ -210,7 +216,10 @@ def trial(browser, occurrence, route, order, traced):
             worker.join(5)
     first, replay, shown, last = CASES[order]
     final = {'cancel-on-close': 'QC', 'apply-on-close': 'QA'}.get(order, replay)
-    check(events == ['', '', first, replay, final], 'unexpected server events')
+    expected = ['', '', first, replay]
+    if before_drain is not None:
+        expected.append(replay)
+    check(events == expected + [final], 'unexpected server events')
     check(samples == [0, 0, shown, last], 'unexpected displayed state')
     check(marks == ([route, route] if traced else []), 'unexpected delivery trace')
     return dict(occurrence=occurrence, route=route, order=order, traced=traced,

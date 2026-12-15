@@ -30,7 +30,8 @@ jobs:
           fi
       - name: Observe browser exit after loopback effects
         run: |
-          sha256sum experiments/button-observation/{browser_exit,check_exit,effect_lab}.py
+          sha256sum experiments/button-observation/{browser_exit,check_exit,effect_lab,check_barrier}.py
           "$RUNNER_TEMP/env/bin/python" -O experiments/button-observation/check_exit.py
+          "$RUNNER_TEMP/env/bin/python" -O experiments/button-observation/check_barrier.py
           "$RUNNER_TEMP/env/bin/python" experiments/button-observation/browser_exit.py ${{ matrix.engine }}
           sha256sum report.json

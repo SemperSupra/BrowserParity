@@ -83,20 +83,27 @@ def run_one(pw, driver, engine, item):
             wrapped = root != launcher
             parent = launcher[0] if wrapped else driver[0]
             root_fd = pin(stack, root, parent) if wrapped else launch_fd
-            row = trial(browser, *item)
-            check(browser.is_connected(), 'early disconnect')
-            check(identity(root[0], parent) == root and not exited(root_fd, 0),
-                  'root did not survive exercise')
-            check(identity(launcher[0], driver[0]) == launcher and not exited(launch_fd, 0),
-                  'launcher did not survive exercise')
+            def retire():
+                check(browser.is_connected(), 'early disconnect')
+                check(identity(root[0], parent) == root and not exited(root_fd, 0),
+                      'root did not survive exercise')
+                check(identity(launcher[0], driver[0]) == launcher and not exited(launch_fd, 0),
+                      'launcher did not survive exercise')
+                browser.close()
+                check(not browser.is_connected(), 'missing disconnect')
+                check(exited(root_fd, 5000), 'no observed browser exit')
+                check(exited(launch_fd, 5000), 'no observed launcher exit')
+                check(stable_children(driver[0]) == baseline, 'driver child set changed')
+                check(identity(driver[0], os.getpid()) == driver, 'driver identity changed')
+                observations.append('root-exited')
+
+            observations = []
+            row = trial(browser, *item, before_drain=retire)
+            check(observations == ['root-exited'], 'unverified retirement')
         finally:
-            browser.close()
-        check(not browser.is_connected(), 'missing disconnect')
-        check(exited(root_fd, 5000), 'no observed browser exit')
-        check(exited(launch_fd, 5000), 'no observed launcher exit')
-        check(stable_children(driver[0]) == baseline, 'driver child set changed')
-        check(identity(driver[0], os.getpid()) == driver, 'driver identity changed')
-        row.update(wrapped=wrapped, root_live_before_close=True, disconnected=True,
+            if browser.is_connected():
+                browser.close()
+        row.update(root_exit_before_drain=True, wrapped=wrapped, root_live_before_close=True, disconnected=True,
                    browser_exited=True, launcher_exited=True, child_set_restored=True)
         return build, row
 
