@@ -3,10 +3,10 @@ import multiprocessing as mp
 from http.client import HTTPConnection
 from effect_lab import serve, receive, check
 
-def main():
+def main(disposition):
     ctx = mp.get_context('spawn')
     pipe, child = ctx.Pipe()
-    worker = ctx.Process(target=serve, args=(child, 'trial'))
+    worker = ctx.Process(target=serve, args=(child, 'trial', disposition))
     worker.start()
     child.close()
     try:
@@ -19,6 +19,7 @@ def main():
             ('/trial/other', b'increment', 409, 'AAR'),
             ('/different/apply', b'increment', 409, 'AARX'),
             ('/trial/apply', b'other', 409, 'AARXX'),
+            ('/trial/queue', b'increment', 202, 'AARXXQ'),
         ]:
             client = HTTPConnection('127.0.0.1', port, timeout=3)
             try:
@@ -29,7 +30,7 @@ def main():
             pipe.send('sample')
             check(receive(pipe) == expected, 'event order')
         pipe.send('close')
-        check(receive(pipe) == 'AARXX', 'final state')
+        check(receive(pipe) == ('AARXXQA' if disposition == 'apply' else 'AARXXQC'), 'final state')
         worker.join(8)
         check(worker.exitcode == 0, 'exit')
         print('PASS server controls')
@@ -40,4 +41,5 @@ def main():
             worker.join(5)
 
 if __name__ == '__main__':
-    main()
+    main("cancel")
+    main("apply")

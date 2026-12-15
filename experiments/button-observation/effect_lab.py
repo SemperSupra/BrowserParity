@@ -22,6 +22,11 @@ button.addEventListener('click', () => {
   pending = async mode => {
     if ((consumed && mode !== 'unguarded') || (mode === 'stale' ? snapshot : stopped)) return;
     consumed = true;
+    if (mode === 'queued') {
+      const queued = await fetch('queue', {method: 'POST', body: 'increment'});
+      if (queued.status !== 202) throw Error('queue rejected');
+      return;
+    }
     if (mode !== 'display-only') {
       const wrong = mode === 'wrong-target';
       const reply = await fetch(wrong ? 'other' : 'apply', {method: 'POST', body: 'increment'});
@@ -49,13 +54,17 @@ CASES = {
     'display-only': ('', '', 1, 1),
     'server-only': ('A', 'A', 0, 0),
     'wrong-target': ('R', 'R', 0, 0),
+    'cancel-on-close': ('Q', 'Q', 0, 0),
+    'apply-on-close': ('Q', 'Q', 0, 0),
 }
 
 def check(ok, label):
     if not ok:
         raise AssertionError(label)
 
-def serve(pipe, occurrence):
+def serve(pipe, occurrence, disposition):
+    check(disposition in ('cancel', 'apply'), 'unknown queue policy')
+    pending = []
     root = '/' + occurrence + '/'
     events = []
     lock = threading.Lock()
@@ -87,9 +96,13 @@ def serve(pipe, occurrence):
                 event = 'A'
             elif valid and self.path == root + 'other':
                 event = 'R'
+            elif valid and self.path == root + 'queue':
+                event = 'Q'
             with lock:
+                if event == 'Q':
+                    pending.append('increment')
                 events.append(event)
-            self.reply(200 if event == 'A' else 409)
+            self.reply({'A': 200, 'Q': 202}.get(event, 409))
 
     class Server(ThreadingHTTPServer):
         daemon_threads = False
@@ -105,6 +118,11 @@ def serve(pipe, occurrence):
         finally:
             server.shutdown()
             thread.join()
+    # Only after context close, listener shutdown and all handler joins.
+    # The browser receives the same response under both queue policies.
+    while pending:
+        check(pending.pop(0) == 'increment', 'unknown queued operation')
+        events.append('A' if disposition == 'apply' else 'C')
     pipe.send(''.join(events))
     pipe.close()
 
@@ -148,7 +166,8 @@ def exercise(browser, url, pipe, route, order, traced):
             page.evaluate('stopWork()')
             check(page.evaluate('stopped'), 'stop was not applied')
         def flush():
-            page.evaluate('mode => flushWork(mode)', order)
+            mode = 'queued' if order in ('cancel-on-close', 'apply-on-close') else order
+            page.evaluate('mode => flushWork(mode)', mode)
         sample()
         click()
         sample()
@@ -172,7 +191,8 @@ def exercise(browser, url, pipe, route, order, traced):
 def trial(browser, occurrence, route, order, traced):
     ctx = mp.get_context('spawn')
     pipe, child = ctx.Pipe()
-    worker = ctx.Process(target=serve, args=(child, occurrence))
+    disposition = 'apply' if order == 'apply-on-close' else 'cancel'
+    worker = ctx.Process(target=serve, args=(child, occurrence, disposition))
     worker.start()
     child.close()
     try:
@@ -189,7 +209,8 @@ def trial(browser, occurrence, route, order, traced):
             worker.kill()
             worker.join(5)
     first, replay, shown, last = CASES[order]
-    check(events == ['', '', first, replay, replay], 'unexpected server events')
+    final = {'cancel-on-close': 'QC', 'apply-on-close': 'QA'}.get(order, replay)
+    check(events == ['', '', first, replay, final], 'unexpected server events')
     check(samples == [0, 0, shown, last], 'unexpected displayed state')
     check(marks == ([route, route] if traced else []), 'unexpected delivery trace')
     return dict(occurrence=occurrence, route=route, order=order, traced=traced,
