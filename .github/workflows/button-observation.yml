@@ -1,0 +1,35 @@
+name: Public synthetic button observation
+on:
+  push:
+    branches: [rdte/public-button-observation-20261215]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chrome, firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: experiments/button-observation
+          sparse-checkout-cone-mode: false
+      - name: Prepare disposable browser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/env"
+          source "$RUNNER_TEMP/env/bin/activate"
+          python -m pip install --disable-pip-version-check playwright==1.62.0
+          if [[ "${{ matrix.engine }}" == chrome ]]; then
+            google-chrome --version
+          else
+            python -m playwright install --with-deps ${{ matrix.engine }}
+          fi
+      - name: Compare offline button observations
+        run: |
+          sha256sum experiments/button-observation/probe.py
+          "$RUNNER_TEMP/env/bin/python" experiments/button-observation/probe.py ${{ matrix.engine }}
+          sha256sum report.json
