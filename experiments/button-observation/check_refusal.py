@@ -1,9 +1,12 @@
 """Use the real loopback queue to test plausible replies from unclean workers."""
+import json
 import multiprocessing as mp
 import os
 import select
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 import time
 from unittest.mock import patch
 
@@ -56,9 +59,11 @@ def probe(mode):
         return real(engine, (mode, announce), url, server, false_finish)
 
     try:
-        with patch.object(tree, 'run_isolated', isolated):
+        with tempfile.TemporaryDirectory() as directory, patch.object(tree, 'run_isolated', isolated):
+            terminal_path = Path(directory) / 'terminal.json'
             try:
-                _, row = tree.run_trial('fixture', ('control', 'driver', 'apply-on-close', False))
+                _, row = tree.run_trial('fixture', ('control', 'driver', 'apply-on-close', False),
+                                        terminal_path=terminal_path)
             except EOFError:
                 check(mode == 'hung', 'unexpected missing receipt')
             except AssertionError as error:
@@ -66,6 +71,11 @@ def probe(mode):
                       'unexpected validation failure')
             else:
                 check(mode == 'clean' and row['events'][-1] == 'QA', 'unsafe service resolution')
+            if mode == 'clean':
+                check(json.loads(terminal_path.read_bytes()) ==
+                      dict(occurrence='control', disposition='apply', events='QA'), 'wrong terminal receipt')
+            else:
+                check(not os.path.lexists(terminal_path), 'unexpected terminal receipt on refusal')
         check(observe.poll(2) and observe.recv() == 'sent', 'missing plausible reply')
         check(pidfd is not None and any(fd == pidfd and flags & select.POLLIN
               for fd, flags in timer.poll(1000)), 'worker still live after trial')

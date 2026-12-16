@@ -2,6 +2,8 @@
 import hashlib
 import json
 import multiprocessing as mp
+import os
+import tempfile
 import sys
 import threading
 import uuid
@@ -62,7 +64,7 @@ def check(ok, label):
     if not ok:
         raise AssertionError(label)
 
-def serve(pipe, occurrence, disposition):
+def serve(pipe, occurrence, disposition, terminal_path=None):
     check(disposition in ('cancel', 'apply'), 'unknown queue policy')
     pending = []
     root = '/' + occurrence + '/'
@@ -112,7 +114,11 @@ def serve(pipe, occurrence, disposition):
         thread.start()
         try:
             pipe.send(server.server_port)
-            while pipe.recv() == 'sample':
+            while True:
+                command = pipe.recv()
+                if command == 'close':
+                    break
+                check(command == 'sample', 'unknown server command')
                 with lock:
                     pipe.send(''.join(events))
         finally:
@@ -123,8 +129,40 @@ def serve(pipe, occurrence, disposition):
     while pending:
         check(pending.pop(0) == 'increment', 'unknown queued operation')
         events.append('A' if disposition == 'apply' else 'C')
+    if terminal_path is not None:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8',
+                dir=os.path.dirname(terminal_path), prefix='.terminal-', delete=False) as receipt:
+            staged = receipt.name
+            try:
+                json.dump(dict(occurrence=occurrence, events=''.join(events),
+                               disposition=disposition), receipt, sort_keys=True)
+                receipt.write('\n')
+                receipt.flush()
+                os.fsync(receipt.fileno())
+                receipt.close()
+                os.link(staged, terminal_path)
+            finally:
+                os.unlink(staged)
     pipe.send(''.join(events))
     pipe.close()
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        check(key not in result, 'duplicate terminal receipt key')
+        result[key] = value
+    return result
+
+def verify_terminal(path, occurrence, disposition, events):
+    try:
+        with open(path, 'rb') as receipt:
+            raw = receipt.read(4097)
+        check(len(raw) <= 4096, 'oversize terminal receipt')
+        observed = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_object)
+    except (OSError, UnicodeError, ValueError) as error:
+        raise AssertionError('unreadable terminal receipt') from error
+    check(observed == dict(occurrence=occurrence, disposition=disposition, events=events),
+          'terminal receipt disagrees with trial')
 
 def receive(pipe):
     check(pipe.poll(8), 'missing server sample')
@@ -188,11 +226,11 @@ def exercise(browser, url, pipe, route, order, traced):
     check(not blocked, 'unexpected network destination')
     return samples, journal, marks
 
-def trial(browser, occurrence, route, order, traced, *, before_drain=None, exercise_fn=None):
+def trial(browser, occurrence, route, order, traced, *, before_drain=None, exercise_fn=None, terminal_path=None):
     ctx = mp.get_context('spawn')
     pipe, child = ctx.Pipe()
     disposition = 'apply' if order == 'apply-on-close' else 'cancel'
-    worker = ctx.Process(target=serve, args=(child, occurrence, disposition))
+    worker = ctx.Process(target=serve, args=(child, occurrence, disposition, terminal_path))
     worker.start()
     child.close()
     try:
@@ -221,6 +259,8 @@ def trial(browser, occurrence, route, order, traced, *, before_drain=None, exerc
     if before_drain is not None:
         expected.append(replay)
     check(events == expected + [final], 'unexpected server events')
+    if terminal_path is not None:
+        verify_terminal(terminal_path, occurrence, disposition, final)
     check(samples == [0, 0, shown, last], 'unexpected displayed state')
     check(marks == ([route, route] if traced else []), 'unexpected delivery trace')
     return dict(occurrence=occurrence, route=route, order=order, traced=traced,

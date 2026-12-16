@@ -19,6 +19,7 @@ jobs:
           sparse-checkout: experiments/button-observation
           sparse-checkout-cone-mode: false
       - name: Prepare disposable browser
+        timeout-minutes: 3
         run: |
           python3 -m venv "$RUNNER_TEMP/env"
           source "$RUNNER_TEMP/env/bin/activate"
@@ -28,7 +29,8 @@ jobs:
           else
             python -m playwright install --with-deps ${{ matrix.engine }}
           fi
-      - name: Verify empty child set before service resolution
+      - name: Preflight lifetime and refusal controls
+        timeout-minutes: 1
         run: |
           sha256sum experiments/button-observation/{browser_exit,check_exit,effect_lab,check_barrier,child_scope,check_children,tree_trial,check_scope,check_verdict,check_refusal}.py
           "$RUNNER_TEMP/env/bin/python" -O experiments/button-observation/check_exit.py
@@ -37,5 +39,39 @@ jobs:
           "$RUNNER_TEMP/env/bin/python" -O experiments/button-observation/check_scope.py
           "$RUNNER_TEMP/env/bin/python" -O experiments/button-observation/check_verdict.py
           "$RUNNER_TEMP/env/bin/python" -O experiments/button-observation/check_refusal.py
-          "$RUNNER_TEMP/env/bin/python" experiments/button-observation/tree_trial.py ${{ matrix.engine }}
-          sha256sum report.json
+      - name: Execute bounded matrix and prepare evidence
+        id: matrix
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          source_dir="$GITHUB_WORKSPACE/experiments/button-observation"
+          python="$RUNNER_TEMP/env/bin/python"
+          mkdir "$RUNNER_TEMP/button-observation"
+          cd "$RUNNER_TEMP/button-observation"
+          if "$python" "$source_dir/tree_trial.py" ${{ matrix.engine }} &&
+             timeout 10s "$python" -O "$source_dir/check_verdict.py" report.json "$RUNNER_TEMP/evidence.tar.gz" &&
+             sha256sum "$RUNNER_TEMP/evidence.tar.gz"; then
+            exit 0
+          else
+            result=$?
+            timeout 10s "$python" -O "$source_dir/check_verdict.py" --partial . "$RUNNER_TEMP/partial.tar.gz" || echo 'PARTIAL evidence preparation failed' >&2
+            exit "$result"
+          fi
+      - name: Retain verified synthetic report and terminal receipts
+        if: ${{ success() && steps.matrix.outcome == 'success' }}
+        timeout-minutes: 1
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: button-observation-${{ matrix.engine }}
+          path: ${{ runner.temp }}/evidence.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain bounded partial synthetic receipts (not qualification)
+        if: ${{ failure() && steps.matrix.outcome == 'failure' }}
+        timeout-minutes: 1
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: button-observation-partial-${{ matrix.engine }}
+          path: ${{ runner.temp }}/partial.tar.gz
+          if-no-files-found: error
+          retention-days: 7
