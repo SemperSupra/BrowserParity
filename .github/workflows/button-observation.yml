@@ -29,6 +29,10 @@ jobs:
           else
             python -m playwright install --with-deps ${{ matrix.engine }}
           fi
+      - name: Check disposable counter ordering
+        timeout-minutes: 2
+        run: |
+          "$RUNNER_TEMP/env/bin/python" experiments/button-observation/order_trial.py ${{ matrix.engine }}
       - name: Preflight lifetime and refusal controls
         timeout-minutes: 1
         run: |
